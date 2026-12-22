@@ -1,0 +1,9 @@
+{
+  "about": "A tool that starts a child process, and a busy tool. When serve stops (also during a busy call), every process of the plugin must stop.",
+  "check": {"tool 'spawn_child'": "works", "tool 'busy'": "works"},
+  "prepare": "prepared",
+  "listed": ["busy", "spawn_child"],
+  "calls": [
+    {"tool": "spawn_child", "args": {}, "same": true}
+  ]
+}

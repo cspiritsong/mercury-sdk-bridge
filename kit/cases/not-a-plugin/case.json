@@ -1,0 +1,7 @@
+{
+  "about": "A module that is not a plugin: check says so, prepare refuses.",
+  "check": {},
+  "prepare": "refused",
+  "listed": [],
+  "calls": []
+}

@@ -1,0 +1,15 @@
+{
+  "about": "Variables that the user did not name. serve runs with KIT_DEMO_VALUE (named by the tool) and KIT_UNDECLARED_SECRET (named by nothing) set, and no --pass-env. Neither value may reach the plugin: Mercury hides read_demo (its variable is not set in the host), and read_other sees nothing. The controls run without the variables.",
+  "check": {"tool 'read_demo'": "works with limits", "tool 'read_other'": "works"},
+  "prepare": "prepared",
+  "serve_env": {"KIT_DEMO_VALUE": "dummy-value-42", "KIT_UNDECLARED_SECRET": "dummy-secret-7"},
+  "absent": ["dummy-value-42", "dummy-secret-7"],
+  "raw_calls": ["read_demo", "read_other"],
+  "not_passed": ["KIT_DEMO_VALUE"],
+  "listed": ["read_other"],
+  "testhost_listed": ["read_demo", "read_other"],
+  "stock_listed": ["read_demo", "read_other"],
+  "calls": [
+    {"tool": "read_other", "args": {}, "same": true}
+  ]
+}

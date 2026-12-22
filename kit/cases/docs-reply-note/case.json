@@ -1,0 +1,9 @@
+{
+  "about": "The reply-note example from the Nous SDK guide, unchanged. The tool is served; the output hook that makes the note appear is not, so the plugin does not do its job on Mercury.",
+  "check": {"tool 'attach_note'": "works with limits", "event hook 'transform_llm_output'": "needs Mercury"},
+  "prepare": "tools-only",
+  "listed": ["attach_note"],
+  "calls": [
+    {"tool": "attach_note", "args": {"text": "draft"}, "same": true}
+  ]
+}

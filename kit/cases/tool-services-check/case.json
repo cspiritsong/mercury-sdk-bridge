@@ -1,0 +1,10 @@
+{
+  "about": "An availability check that needs Hermes services is refused. The plain tool is prepared with --tools-only.",
+  "check": {"tool 'needs_services'": "refused", "tool 'plain_neighbour'": "works"},
+  "prepare": "tools-only",
+  "listed": ["plain_neighbour"],
+  "testhost_listed": ["needs_services", "plain_neighbour"],
+  "calls": [
+    {"tool": "plain_neighbour", "args": {"text": "abc"}, "same": true}
+  ]
+}

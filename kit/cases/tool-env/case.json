@@ -1,0 +1,12 @@
+{
+  "about": "A tool that names an environment variable. The kit sets KIT_DEMO_VALUE for serve and for the controls, and the user names it with serve --pass-env.",
+  "check": {"tool 'read_demo'": "works with limits"},
+  "proves": ["requires_env"],
+  "prepare": "prepared",
+  "env": {"KIT_DEMO_VALUE": "dummy-value-42"},
+  "pass_env": ["KIT_DEMO_VALUE"],
+  "listed": ["read_demo"],
+  "calls": [
+    {"tool": "read_demo", "args": {}, "same": true}
+  ]
+}

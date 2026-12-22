@@ -1,0 +1,7 @@
+{
+  "about": "An async tool. The merged SDK itself refuses it at import (tools must be synchronous), so check names the problem and prepare refuses.",
+  "check": {},
+  "prepare": "refused",
+  "listed": [],
+  "calls": []
+}

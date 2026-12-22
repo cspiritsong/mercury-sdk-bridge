@@ -1,0 +1,10 @@
+{
+  "about": "Zero-argument availability checks: one tool is offered, one is not.",
+  "check": {"tool 'ready'": "works", "tool 'never'": "works"},
+  "proves": ["zero_check"],
+  "prepare": "prepared",
+  "listed": ["ready"],
+  "calls": [
+    {"tool": "ready", "args": {"name": "Ada"}, "same": true}
+  ]
+}

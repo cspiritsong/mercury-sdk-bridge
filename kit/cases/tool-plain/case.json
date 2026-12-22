@@ -1,0 +1,12 @@
+{
+  "about": "A plain tool. The bad-arguments call is refused by the SDK on Mercury and TestHost. Stock Hermes refuses it earlier, in its tool registry, with its own words (an undeclared argument name in a closed schema): a stated difference.",
+  "check": {"tool 'echo'": "works"},
+  "proves": ["plain"],
+  "prepare": "prepared",
+  "listed": ["echo"],
+  "calls": [
+    {"tool": "echo", "args": {"text": "x"}, "same": true},
+    {"tool": "echo", "args": {"text": "non-ASCII é ✓"}, "same": true},
+    {"tool": "echo", "args": {"wrong": 1}, "same": true, "stock": "differs", "stock_has": "wrong: not a parameter of echo. The tool was NOT invoked."}
+  ]
+}

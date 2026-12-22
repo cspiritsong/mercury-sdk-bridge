@@ -1,0 +1,16 @@
+{
+  "about": "One tool beside a hook, a slash command, a prompt section, middleware and setup.",
+  "check": {
+    "tool 'shout'": "works",
+    "event hook 'pre_tool_call'": "needs Mercury",
+    "middleware 'llm_request'": "needs Mercury",
+    "setup function 'setup'": "refused",
+    "slash command 'hello'": "needs Mercury",
+    "system prompt section 'kit-note'": "needs Mercury"
+  },
+  "prepare": "tools-only",
+  "listed": ["shout"],
+  "calls": [
+    {"tool": "shout", "args": {"text": "quiet"}, "same": true}
+  ]
+}

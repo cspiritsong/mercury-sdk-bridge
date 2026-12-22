@@ -1,0 +1,8 @@
+{
+  "about": "An old-style register(ctx) plugin: each registrar is judged by what Mercury registered.",
+  "check": {"registrar 'register_tool'": "not proven", "registrar 'register_cli_command'": "needs Mercury"},
+  "check_by_host": {"pr": {"registrar 'register_tool'": "refused", "registrar 'register_cli_command'": "refused"}},
+  "prepare": "refused",
+  "listed": [],
+  "calls": []
+}
