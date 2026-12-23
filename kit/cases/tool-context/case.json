@@ -1,11 +1,11 @@
 {
-  "about": "Tools that take the call context. The services call is the stated limit: Mercury must report an error. TestHost answers with fakes and stock Hermes with its real services.",
-  "check": {"tool 'label_task'": "works with limits", "tool 'uses_services'": "works with limits"},
+  "about": "Tools that take the call context. label_task reads only what Mercury can give. uses_services reads call.services: check finds that in its code and refuses it, so prepare leaves it out (--tools-only). The controls offer both (TestHost with fakes, stock Hermes with its real services).",
+  "check": {"tool 'label_task'": "works with limits", "tool 'uses_services'": "refused"},
   "proves": ["context"],
-  "prepare": "prepared",
-  "listed": ["label_task", "uses_services"],
+  "prepare": "tools-only",
+  "listed": ["label_task"],
+  "testhost_listed": ["label_task", "uses_services"],
   "calls": [
-    {"tool": "label_task", "args": {"label": "a"}, "same": true},
-    {"tool": "uses_services", "args": {}, "same": false, "mercury_error": "No profile services bound to this invocation"}
+    {"tool": "label_task", "args": {"label": "a"}, "same": true}
   ]
 }

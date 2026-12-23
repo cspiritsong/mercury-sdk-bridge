@@ -1,0 +1,12 @@
+{
+  "about": "The data_dir pattern of the SDK guide. save_note reads call.services.data_dir, and save_via_helper reaches it through a function of the plugin: check finds both in the code and refuses them. hidden_data_dir builds the attribute name, so check cannot see it: it is served, and the call is the stated limit (Mercury reports an error, never a fake answer). echo_plain needs nothing.",
+  "check": {"tool 'save_note'": "refused", "tool 'save_via_helper'": "refused", "tool 'hidden_data_dir'": "works with limits", "tool 'echo_plain'": "works"},
+  "reasons": {"tool 'save_note'": "No profile services bound to this invocation", "tool 'save_via_helper'": "No profile services bound to this invocation"},
+  "prepare": "tools-only",
+  "listed": ["echo_plain", "hidden_data_dir"],
+  "testhost_listed": ["echo_plain", "hidden_data_dir", "save_note", "save_via_helper"],
+  "calls": [
+    {"tool": "echo_plain", "args": {"text": "abc"}, "same": true},
+    {"tool": "hidden_data_dir", "args": {}, "same": false, "mercury_error": "No profile services bound to this invocation"}
+  ]
+}

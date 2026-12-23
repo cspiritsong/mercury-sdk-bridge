@@ -31,13 +31,37 @@ For each case in `cases/`:
 
 Case-specific checks:
 
-- `tool-env`: the user passes `KIT_DEMO_VALUE` with `serve --pass-env`.
+- `tool-env`: the user passes `KIT_DEMO_VALUE` with `serve --pass-env`, and the last line of
+  `prepare` names that option. A second `serve` with `--pass-env KIT_DEMO_VALUE` and the
+  variable not set must say "not set", and must not call it "not passed" or print a command
+  that adds the option again.
 - `tool-env-unnamed`: `serve` runs with two variables set and no `--pass-env`. Neither value may
   reach the plugin (one is named by the tool, one by nothing), and `serve` must show, before the
-  plugin starts, that the named one is not passed.
+  plugin starts, that the named one is not passed, and print the `serve` command with
+  `--pass-env KIT_DEMO_VALUE`.
+- `tool-data-dir`: two tools read `call.services.data_dir` (one through a function of the
+  plugin): `check` must refuse both and name the error "No profile services bound to this
+  invocation". A third builds the attribute name, so `check` cannot see it: it is served, and
+  its call must give Mercury's error, never a fake answer.
+- `tool-session-names`: three tools take the call context but use the words for other things
+  (`db.session`, `requests.session()` on a local stand-in object, a global named `services`,
+  `.session` on a helper parameter that does not get the call context): `check` must not refuse
+  them, and their calls must match TestHost and stock Hermes. `call.session`, the call context
+  passed by keyword to a helper that reads `.session`, the call context passed to a helper that
+  takes `*args` and reads `args[0].session`, and `getattr(call, "services")` must be
+  refused with the right error ("No session bound to this invocation" or "No profile services
+  bound to this invocation"). A built name (`getattr(call, "sess" + "ion")`) is served, and its
+  call must give Mercury's session error. The same case holds method tools, where `self` or `cls`
+  comes before the call context: a bound method, a classmethod, a staticmethod, a decorated
+  method and a wrapped bound method. `self.session` or `cls.session` must not be refused.
+  `call.session` and `call.services` in them must be refused.
+- `tool-structured`: the `serve` log must name the call that returns a `ToolError` as an error.
 - `tool-process`: a tool starts a child process, and a busy tool sleeps. `serve` is stopped
   during a busy call; the host and every child process must stop within 8 seconds.
 - `register-legacy`: `check` and `prepare` must not claim that Mercury installs such plugins.
+
+In every case that `serve` starts, the tool count that `serve` prints must equal the number of
+tools that Mercury lists.
 
 Deliberate breaks, each of which must fail: a wrong token, no token, a browser `Origin` header,
 a foreign `Host` header, a body over 1 MiB, a `GET`, a non-tool method, a wrong token through
@@ -55,7 +79,8 @@ Other checks: a JSON-RPC response from the client gets 202; `serve` does not pri
 `packages/` that the group or others can write; during a busy tool call, 40 pings in a row are
 all answered; with `--wheels`, Mercury's install command gets
 `--no-index`, and without it, `--require-hashes` with the pinned file (a stand-in host,
-`fake-host.sh`, records the arguments); the pinned hashes match the wheel files.
+`fake-host.sh`, records the arguments); the pinned hashes match the wheel files; `check` finds
+`--host mercury-python-host` by its name on `PATH`.
 
 Mutation breaks: a copy of a prepared folder with one change in the bridge, re-sealed with the
 key (`reseal.py`) so that `serve` starts. The comparisons must catch each one: a different

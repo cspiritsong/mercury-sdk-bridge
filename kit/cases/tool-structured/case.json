@@ -2,6 +2,7 @@
   "about": "Structured results, a float, and a ToolError with details.",
   "check": {"tool 'add'": "works", "tool 'divide'": "works"},
   "prepare": "prepared",
+  "logs_tool_error": true,
   "listed": ["add", "divide"],
   "calls": [
     {"tool": "add", "args": {"a": 2, "b": 3}, "same": true},

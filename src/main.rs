@@ -38,6 +38,7 @@ check    Says, for each thing the plugin declares, if it works here. It imports 
 prepare  Writes a NEW folder. The original plugin is not changed.
 serve    Starts the tool server on 127.0.0.1 and prints what to type into Mercury's settings.
 
+--host <program>    Mercury's mercury-python-host: its full path, or its name when it is on PATH.
 --wheels <dir>      Install pydantic from these wheel files only (no package index, no network).
                     Without it, pydantic comes from the network, pinned by version and SHA-256.
 --tools-only        Prepare the tools even if the plugin declares other things. They are listed as left out.
@@ -122,11 +123,16 @@ fn need<'a>(value: Option<&'a PathBuf>, flag: &str) -> Result<&'a Path, String> 
     value.map(PathBuf::as_path).ok_or(format!("{flag} is required for this command."))
 }
 
-fn inputs(args: &Args) -> Result<inspect::Inputs<'_>, String> {
+/// The host program: a full path, or a name on PATH.
+fn host_program(args: &Args) -> Result<PathBuf, String> {
+    fsutil::program(need(args.host.as_ref(), "--host")?)
+}
+
+fn inputs<'a>(args: &'a Args, host: &'a Path) -> Result<inspect::Inputs<'a>, String> {
     Ok(inspect::Inputs {
         plugin: &args.target,
         sdk: need(args.sdk.as_ref(), "--sdk")?,
-        host: need(args.host.as_ref(), "--host")?,
+        host,
         wheels: args.wheels.as_deref(),
     })
 }
@@ -134,13 +140,15 @@ fn inputs(args: &Args) -> Result<inspect::Inputs<'_>, String> {
 fn run(args: &Args) -> Result<(), String> {
     match args.command.as_str() {
         "check" => {
-            let report = inspect::check(&inputs(args)?)?;
+            let host = host_program(args)?;
+            let report = inspect::check(&inputs(args, &host)?)?;
             print!("{}", verdict::render(&report));
             Ok(())
         }
         "prepare" => {
             let options = prepare::Options { tools_only: args.tools_only, allow_unproven: args.allow_unproven };
-            prepare::prepare(&inputs(args)?, need(args.out.as_ref(), "--out")?, &options, &seal::state_dir()?)
+            let host = host_program(args)?;
+            prepare::prepare(&inputs(args, &host)?, need(args.out.as_ref(), "--out")?, &options, &seal::state_dir()?)
         }
         "serve" => {
             let options = serve::Options {

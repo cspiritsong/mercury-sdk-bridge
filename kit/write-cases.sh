@@ -24,6 +24,7 @@ w tool-structured '{
   "about": "Structured results, a float, and a ToolError with details.",
   "check": {"tool '"'"'add'"'"'": "works", "tool '"'"'divide'"'"'": "works"},
   "prepare": "prepared",
+  "logs_tool_error": true,
   "listed": ["add", "divide"],
   "calls": [
     {"tool": "add", "args": {"a": 2, "b": 3}, "same": true},
@@ -40,14 +41,44 @@ w tool-async '{
   "calls": []
 }'
 w tool-context '{
-  "about": "Tools that take the call context. The services call is the stated limit: Mercury must report an error. TestHost answers with fakes and stock Hermes with its real services.",
-  "check": {"tool '"'"'label_task'"'"'": "works with limits", "tool '"'"'uses_services'"'"'": "works with limits"},
+  "about": "Tools that take the call context. label_task reads only what Mercury can give. uses_services reads call.services: check finds that in its code and refuses it, so prepare leaves it out (--tools-only). The controls offer both (TestHost with fakes, stock Hermes with its real services).",
+  "check": {"tool '"'"'label_task'"'"'": "works with limits", "tool '"'"'uses_services'"'"'": "refused"},
   "proves": ["context"],
-  "prepare": "prepared",
-  "listed": ["label_task", "uses_services"],
+  "prepare": "tools-only",
+  "listed": ["label_task"],
+  "testhost_listed": ["label_task", "uses_services"],
   "calls": [
-    {"tool": "label_task", "args": {"label": "a"}, "same": true},
-    {"tool": "uses_services", "args": {}, "same": false, "mercury_error": "No profile services bound to this invocation"}
+    {"tool": "label_task", "args": {"label": "a"}, "same": true}
+  ]
+}'
+w tool-data-dir '{
+  "about": "The data_dir pattern of the SDK guide. save_note reads call.services.data_dir, and save_via_helper reaches it through a function of the plugin: check finds both in the code and refuses them. hidden_data_dir builds the attribute name, so check cannot see it: it is served, and the call is the stated limit (Mercury reports an error, never a fake answer). echo_plain needs nothing.",
+  "check": {"tool '"'"'save_note'"'"'": "refused", "tool '"'"'save_via_helper'"'"'": "refused", "tool '"'"'hidden_data_dir'"'"'": "works with limits", "tool '"'"'echo_plain'"'"'": "works"},
+  "reasons": {"tool '"'"'save_note'"'"'": "No profile services bound to this invocation", "tool '"'"'save_via_helper'"'"'": "No profile services bound to this invocation"},
+  "prepare": "tools-only",
+  "listed": ["echo_plain", "hidden_data_dir"],
+  "testhost_listed": ["echo_plain", "hidden_data_dir", "save_note", "save_via_helper"],
+  "calls": [
+    {"tool": "echo_plain", "args": {"text": "abc"}, "same": true},
+    {"tool": "hidden_data_dir", "args": {}, "same": false, "mercury_error": "No profile services bound to this invocation"}
+  ]
+}'
+w tool-session-names '{
+  "about": "The words services and session used for other things. db_session, requests_session and helper_other_value read session on other objects (db.session, requests.session(), a helper parameter that is not the call context) and a global named services: check must not refuse them. reads_session (call.session), session_via_helper (the call context passed by keyword to a helper that reads .session on it) and services_by_getattr (getattr with a fixed name) are refused with the right error. hidden_session builds the name: it is served, and its call gives Mercury'"'"'s session error. The method tools (bound method, classmethod, staticmethod, decorated method, wrapped bound method) take the call context after self or cls: the *_own_session ones read session on their own object and must not be refused, the *_reads_* ones read it on the call context and are refused.",
+  "check": {"tool '"'"'db_session'"'"'": "works with limits", "tool '"'"'requests_session'"'"'": "works with limits", "tool '"'"'helper_other_value'"'"'": "works with limits", "tool '"'"'reads_session'"'"'": "refused", "tool '"'"'session_via_helper'"'"'": "refused", "tool '"'"'session_via_star'"'"'": "refused", "tool '"'"'services_by_getattr'"'"'": "refused", "tool '"'"'hidden_session'"'"'": "works with limits", "tool '"'"'method_own_session'"'"'": "works with limits", "tool '"'"'method_reads_session'"'"'": "refused", "tool '"'"'method_reads_services'"'"'": "refused", "tool '"'"'class_own_session'"'"'": "works with limits", "tool '"'"'class_reads_session'"'"'": "refused", "tool '"'"'static_reads_session'"'"'": "refused", "tool '"'"'traced_own_session'"'"'": "works with limits", "tool '"'"'traced_reads_services'"'"'": "refused", "tool '"'"'wrapped_own_session'"'"'": "works with limits", "tool '"'"'wrapped_reads_session'"'"'": "refused"},
+  "reasons": {"tool '"'"'reads_session'"'"'": "No session bound to this invocation", "tool '"'"'session_via_helper'"'"'": "No session bound to this invocation", "tool '"'"'session_via_star'"'"'": "No session bound to this invocation", "tool '"'"'services_by_getattr'"'"'": "No profile services bound to this invocation", "tool '"'"'method_reads_session'"'"'": "No session bound to this invocation", "tool '"'"'method_reads_services'"'"'": "No profile services bound to this invocation", "tool '"'"'class_reads_session'"'"'": "No session bound to this invocation", "tool '"'"'static_reads_session'"'"'": "No session bound to this invocation", "tool '"'"'traced_reads_services'"'"'": "No profile services bound to this invocation", "tool '"'"'wrapped_reads_session'"'"'": "No session bound to this invocation"},
+  "prepare": "tools-only",
+  "listed": ["class_own_session", "db_session", "helper_other_value", "hidden_session", "method_own_session", "requests_session", "traced_own_session", "wrapped_own_session"],
+  "testhost_listed": ["class_own_session", "class_reads_session", "db_session", "helper_other_value", "hidden_session", "method_own_session", "method_reads_services", "method_reads_session", "reads_session", "requests_session", "services_by_getattr", "session_via_helper", "session_via_star", "static_reads_session", "traced_own_session", "traced_reads_services", "wrapped_own_session", "wrapped_reads_session"],
+  "calls": [
+    {"tool": "db_session", "args": {}, "same": true},
+    {"tool": "requests_session", "args": {}, "same": true},
+    {"tool": "helper_other_value", "args": {}, "same": true},
+    {"tool": "hidden_session", "args": {}, "same": false, "mercury_error": "No session bound to this invocation"},
+    {"tool": "method_own_session", "args": {}, "same": true},
+    {"tool": "class_own_session", "args": {}, "same": true},
+    {"tool": "traced_own_session", "args": {}, "same": true},
+    {"tool": "wrapped_own_session", "args": {}, "same": true}
   ]
 }'
 w tool-available '{

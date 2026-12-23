@@ -49,6 +49,18 @@ pub fn log_name(message: &Value) -> &'static str {
     }
 }
 
+/// What the log adds after the method name, so that a failed call does not look like a good one.
+/// The HTTP status stays 200, as the protocol asks. Never the arguments or the result text.
+pub fn outcome(answer: &Value) -> &'static str {
+    if answer.get("error").is_some() {
+        return ": failed (JSON-RPC error)";
+    }
+    if answer.pointer("/result/isError").and_then(Value::as_bool) == Some(true) {
+        return ": the tool reported an error";
+    }
+    ""
+}
+
 pub fn answer(message: &Value, backend: &mut dyn Backend, allowed: &[String]) -> Reply {
     let null = Value::Null;
     if message.is_array() {
@@ -207,6 +219,18 @@ mod tests {
         assert_eq!(log_name(&json!({"method":"tools/call"})), "tools/call");
         assert_eq!(log_name(&json!({"method":"evil\u{1b}[2J\nFAKE LINE"})), "another method");
         assert_eq!(log_name(&json!({"id":1})), "(no method)");
+    }
+
+    #[test]
+    fn the_log_names_a_failed_call_as_failed() {
+        let good = json!({"jsonrpc":"2.0","id":1,"result":{"content":[],"isError":false}});
+        let tool_error = json!({"jsonrpc":"2.0","id":1,"result":{"content":[],"isError":true}});
+        let rpc_error = json!({"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"Unknown tool: x"}});
+        assert_eq!(outcome(&good), "");
+        assert_eq!(outcome(&json!({"jsonrpc":"2.0","id":1,"result":{}})), "");
+        assert_eq!(outcome(&tool_error), ": the tool reported an error");
+        assert_eq!(outcome(&rpc_error), ": failed (JSON-RPC error)");
+        assert!(!outcome(&rpc_error).contains("Unknown tool"), "the log never carries the message text");
     }
 
     #[test]

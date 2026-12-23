@@ -12,7 +12,7 @@
 //!   sdk-bridge.seal      the seal of sdk-bridge.json (the key is in the state folder, see `seal`)
 
 use crate::verdict::{self, Verdict};
-use crate::{fingerprint, fsutil, inspect, seal, token};
+use crate::{fingerprint, fsutil, inspect, seal, serve, token};
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
@@ -194,7 +194,12 @@ fn build(inputs: &inspect::Inputs<'_>, out: &Path, options: &Options, state: &Pa
         return Err("This is not a merged-SDK plugin. sdk-bridge prepares SDK plugins only. Mercury itself loads register(ctx) plugins only from its own plugin catalog.".to_owned());
     }
     let (served, left_out) = choose(&report.judged, options)?;
-    let requires_env: Vec<String> = report.judged.iter().filter(|j| j.serves()).flat_map(|j| j.requires_env.iter().cloned()).collect();
+    let mut requires_env: Vec<String> = Vec::new();
+    for name in report.judged.iter().filter(|j| j.serves()).flat_map(|j| j.requires_env.iter()) {
+        if !requires_env.contains(name) {
+            requires_env.push(name.clone());
+        }
+    }
 
     let write = |name: &str, text: &str| fs::write(wrapper.join(name), text).map_err(|e| format!("Could not write {name}: {e}"));
     write("__init__.py", BRIDGE)?;
@@ -232,8 +237,18 @@ fn build(inputs: &inspect::Inputs<'_>, out: &Path, options: &Options, state: &Pa
         );
     }
     println!("The seal key is in {}. serve needs the same state folder.", state.display());
-    println!("The original plugin was not changed. Next: sdk-bridge serve {}", out.display());
+    println!(
+        "This folder has its own port ({}) and token. A new prepare makes a new port and token: then change Mercury's settings too.",
+        manifest.port
+    );
+    println!("The original plugin was not changed. Next: {}", next_command(out, &manifest.requires_env));
     Ok(())
+}
+
+/// The `serve` command to run next: with a `--pass-env` for each variable that the tools ask for.
+fn next_command(out: &Path, requires_env: &[String]) -> String {
+    let names: Vec<&str> = requires_env.iter().map(String::as_str).collect();
+    serve::serve_command(out, &names)
 }
 
 #[cfg(test)]
@@ -279,6 +294,15 @@ mod tests {
         assert!(choose(&mixed, &both).unwrap_err().contains("--tools-only"));
         let only = Options { tools_only: true, allow_unproven: false };
         assert_eq!(choose(&mixed, &only).unwrap().1, ["event hook 'h' (needs Mercury)"]);
+    }
+
+    #[test]
+    fn the_next_command_names_each_variable_to_pass() {
+        assert_eq!(next_command(Path::new("/o"), &[]), "sdk-bridge serve /o");
+        let names = ["KIT_DEMO_VALUE".to_owned(), "OTHER".to_owned()];
+        assert_eq!(next_command(Path::new("/o"), &names), "sdk-bridge serve /o --pass-env KIT_DEMO_VALUE --pass-env OTHER");
+        let unsafe_names = ["A".to_owned(), "B C".to_owned(), "PATH".to_owned(), "`x`".to_owned()];
+        assert_eq!(next_command(Path::new("/o"), &unsafe_names), "sdk-bridge serve /o --pass-env A");
     }
 
     #[test]

@@ -442,6 +442,9 @@ def env_checks(name, spec, serve):
         shown = re.search(r"^Not passed.*\b" + re.escape(variable) + r"\b", serve.printed(), re.M)
         record(name, f"serve shows, before the plugin starts, that {variable} is asked for and not passed", bool(shown),
                serve.printed()[-300:])
+        command = re.search(r"^  sdk-bridge serve .*--pass-env " + re.escape(variable) + r"\b", serve.printed(), re.M)
+        record(name, f"serve prints the serve command with --pass-env {variable} for the tool that is not offered", bool(command),
+               serve.printed()[:500])
 
 
 def process_checks(name, serve, target):
@@ -483,6 +486,9 @@ def run_case(a, case_dir, work, stocks):
     # calls an unsupported registrar). A case can name the expected verdicts per host label.
     expected = spec.get("check_by_host", {}).get(a.label, spec["check"])
     record(name, f"check verdicts match case.json ({a.label} host)", code == 0 and found == expected, f"rc={code} found={found} err={err[-300:]}")
+    for key, error in spec.get("reasons", {}).items():
+        line = next((l for l in out.splitlines() if f"{key}:" in l), "")
+        record(name, f"check names the right error for {key}: {error}", error in line, line[-300:])
     if not spec["check"]:
         record(name, "check names the problem", "Problem:" in out, out[-300:])
     if name == "register-legacy":
@@ -515,6 +521,11 @@ def run_case(a, case_dir, work, stocks):
     (work / f"{name}.prepare.txt").write_text(out + err)
     if code != 0:
         return None
+    asked = spec.get("pass_env", []) + spec.get("not_passed", [])
+    if asked:
+        want = f"Next: sdk-bridge serve {target}" + "".join(f" --pass-env {n}" for n in asked)
+        record(name, "prepare's Next line names --pass-env for each variable that the tools ask for",
+               any(line.endswith(want) for line in out.splitlines()), out[-300:])
     mode_bits = (target / "token").stat().st_mode & 0o777
     record(name, "the token file is owner-only (600)", mode_bits == 0o600, oct(mode_bits))
 
@@ -523,6 +534,9 @@ def run_case(a, case_dir, work, stocks):
     if not serve.up:
         serve.stop()
         return None
+    count = re.search(r"^sdk-bridge offers (\d+) tool\(s\) to Mercury now: ", serve.printed(), re.M)
+    record(name, "serve counts only the tools that Mercury's host offers", bool(count) and int(count.group(1)) == len(spec["listed"]),
+           serve.printed()[:300])
     control, why = testhost(a, case_dir)
     record(name, "TestHost ran the case", control is not None, why)
     if control is not None:
@@ -538,6 +552,10 @@ def run_case(a, case_dir, work, stocks):
             compare_stock(name, spec, listed, calls, stock, "engine")
             compare_stock(name, spec, listed, calls, stock, "desktop")
     env_checks(name, spec, serve)
+    if spec.get("logs_tool_error"):
+        logged = serve.err_file.read_text()
+        record(name, "the serve log names a tool call that reported an error (not a bare 200)",
+               "200 tools/call: the tool reported an error" in logged, logged[-400:])
     if name == "tool-plain":
         safety_breaks(name, serve)
         code, out, _ = client(a, ENGINE + "sdk_bridge_gate_engine_refuses_a_wrong_token", serve, spec["calls"])
@@ -680,6 +698,36 @@ def break_install_args(a, case_dir, work):
            code == 0, (out + err)[-300:])
 
 
+def break_named_not_set(a, target, work):
+    """serve --pass-env NAME when NAME is not set: serve must say that it is not set, and must not
+    tell the user to add a --pass-env that is already there."""
+    env = {k: v for k, v in os.environ.items() if k != "KIT_DEMO_VALUE"}
+    serve = Serve(a, target, env, work / "tool-env.named-not-set", ["--pass-env", "KIT_DEMO_VALUE"])
+    wait_until(lambda: "Type this into Mercury" in serve.printed(), 10)
+    printed = serve.printed()
+    serve.stop()
+    lines = [l for l in printed.splitlines() if "KIT_DEMO_VALUE" in l]
+    record("tool-env", "serve --pass-env KIT_DEMO_VALUE without the variable set says that it is not set",
+           serve.up and any("not set" in l for l in lines), printed[:600])
+    record("tool-env", "... and does not call it 'not passed' or print a command that adds --pass-env again",
+           serve.up and not any("not passed" in l for l in lines) and "To pass them" not in printed, printed[:600])
+
+
+def break_host_name(a, case_dir, work):
+    """--host takes the name of mercury-python-host when it is on PATH, as a shell would."""
+    bindir = work / "host-on-path"
+    bindir.mkdir(exist_ok=True)
+    link = bindir / "mercury-python-host"
+    if not link.exists():
+        link.symlink_to(Path(a.host).resolve())
+    env = dict(os.environ, PATH=f"{bindir}:{os.environ.get('PATH', '/usr/bin:/bin')}")
+    spec = json.loads((case_dir / "case.json").read_text())
+    code, out, err = run([a.bridge, "check", str(case_dir / "plugin"), "--sdk", a.sdk, "--host", "mercury-python-host",
+                          "--wheels", a.wheels], env=env)
+    record(case_dir.name, "check finds --host mercury-python-host by its name on PATH",
+           code == 0 and verdicts(out) == spec["check"], (out + err)[-300:])
+
+
 def break_mutation(a, case_dir, target, work, stock, what, old, new):
     """A changed bridge (re-sealed with the key, so serve starts) must fail the comparisons."""
     name = case_dir.name
@@ -743,6 +791,9 @@ def main():
         break_new_token(a, "tool-plain", target, work)
         break_no_pydantic(a, case_dir, work)
         break_install_args(a, case_dir, work)
+        break_host_name(a, case_dir, work)
+    if "tool-env" in prepared:
+        break_named_not_set(a, prepared["tool-env"][1], work)
     for case, what, old, new in MUTATIONS:
         if case in prepared:
             break_mutation(a, *prepared[case], work, stocks.get(case), what, old, new)

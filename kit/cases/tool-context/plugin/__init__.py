@@ -1,8 +1,9 @@
 """Test kit case: tools that take the call context (dummy data).
 
 `label_task` reads only what Mercury can give (task ID and the stop flag), so both hosts agree.
-`uses_services` asks for Hermes services: TestHost has fakes, sdk-bridge has none. That is the
-"works with limits" part, and the kit expects Mercury to report an error, never a fake answer.
+`uses_services` reads `call.services`: TestHost has fakes, sdk-bridge has none. `check` finds the
+use in its code and refuses the tool, so `prepare` leaves it out (kit case `tool-data-dir` shows
+that a use `check` cannot see gets an error, never a fake answer).
 """
 from hermes_sdk import Plugin, ToolCall
 

@@ -29,12 +29,46 @@ Only tools go through. Everything else that the plugin declares gets a verdict a
 
 - Linux, with `/usr/bin/kill` or `/bin/kill` (the `procps` package). Without it, sdk-bridge
   starts no plugin, because it could not stop the plugin's processes.
-- Mercury, with its `mercury-python-host` program (it comes with Mercury).
+- Mercury's `mercury-python-host` program. Mercury is at
+  <https://github.com/itsflownium/mercury-hermes-rust-rewrite>. You can get the program in two
+  ways:
+  - **From a Mercury release** (<https://github.com/itsflownium/mercury-hermes-rust-rewrite/releases/latest>).
+    Mercury's Linux packaging script (`scripts/package-linux.sh` on Mercury `main`) puts it in
+    `Mercury/bin/mercury-python-host` in the `.tar.gz` file, and in
+    `/opt/mercury/bin/mercury-python-host` in the `.deb` package. It is not put on your `PATH`.
+    We read this in the script only. We did not open a release package, and no release package
+    was tested with sdk-bridge.
+  - **Built from source** (this is what the tests used). Follow Mercury's build instructions
+    (`docs/configuration-reference.md`, section "Build from source"): set up the pinned Python
+    with `scripts/python-runtime.sh`, then run `cargo build --locked -p mercury-python-host`.
+    The program is then `target/debug/mercury-python-host` in the Mercury checkout.
+
+  `mercury-python-host --version` prints the Python version that it uses.
 - A checkout of Nous Hermes Agent that has the `hermes_sdk/` folder. sdk-bridge copies the SDK
-  from it. sdk-bridge does not contain the SDK.
+  from it. sdk-bridge does not contain the SDK. To get the commit that the tests used:
+
+  ```
+  git clone https://github.com/NousResearch/hermes-agent ~/hermes-agent
+  git -C ~/hermes-agent checkout ce0bcaefec7fa86ccf41bdda627aa5f2328a6493
+  ```
+
+  Hermes Agent `main` also has `hermes_sdk/`, but newer commits were not tested.
 - `pydantic` for Mercury's Python: either a folder of wheel files (`--wheels`), or network access.
   Without `--wheels`, sdk-bridge installs exact versions that are pinned by SHA-256 (for
-  CPython 3.13 on Linux). For another Python version, use `--wheels`.
+  CPython 3.13 on Linux x86_64, the Python that Mercury ships). To make the wheels folder on a
+  computer with network access, run this in the sdk-bridge folder (pip 26.2.2 was tested):
+
+  ```
+  python3 -m pip download --dest ~/pydantic-wheels --only-binary=:all: \
+    --platform manylinux2014_x86_64 --python-version 3.13 --implementation cp \
+    -r src/py/pydantic-requirements.txt
+  ```
+
+  `pip` checks each file against the pinned SHA-256. The command was tested with pip 26.2.2
+  only; keep that in mind with another pip version. If `python3 -m pip` says that there is no
+  module named pip, use a Python that has pip. For another Python version or computer,
+  change `--python-version` and `--platform`; the pinned file then does not fit, so download
+  without `-r` (`pydantic==2.13.4`) and check the files yourself.
 - Rust, to build sdk-bridge. It was built and tested with Rust 1.100.1 only. `Cargo.toml`
   names 1.85 as the lowest version, but no older version than 1.100.1 was tested.
 
@@ -47,6 +81,8 @@ cargo build --release
 ```
 
 The program is `target/release/sdk-bridge`. The steps below call it `sdk-bridge`.
+`--host` takes the full path of `mercury-python-host`, or only its name when it is on your
+`PATH`.
 
 1. Check the plugin. This imports the plugin (its code runs) and writes only to a scratch folder.
 
@@ -54,18 +90,20 @@ The program is `target/release/sdk-bridge`. The steps below call it `sdk-bridge`
    sdk-bridge check ./my-plugin --sdk ~/hermes-agent --host /path/to/mercury-python-host
    ```
 
+   Without network, add `--wheels ~/pydantic-wheels` (the folder from "What you need"). Then no
+   package index is used at all. This is the same for `prepare`.
+
 2. Prepare a new folder. Name a folder that does not exist yet, outside the plugin folder.
 
    ```
    sdk-bridge prepare ./my-plugin --sdk ~/hermes-agent --host /path/to/mercury-python-host --out ~/my-plugin-for-mercury
    ```
 
-   Without network, add `--wheels <folder with the pydantic wheels>`. Then no package index is
-   used at all.
    If the plugin also declares things that are not tools, `prepare` stops and lists them.
    Add `--tools-only` to prepare the tools anyway. The output names each thing it leaves out.
    A tool of a shape that no test proves yet ("not proven") is served only with
-   `--allow-unproven`.
+   `--allow-unproven`. The last line gives the `serve` command to run next, with a
+   `--pass-env` for each variable that the tools ask for.
 
 3. Start the server. Keep this window open.
 
@@ -80,15 +118,26 @@ The program is `target/release/sdk-bridge`. The steps below call it `sdk-bridge`
    sdk-bridge serve ~/my-plugin-for-mercury --pass-env WEATHER_API_KEY
    ```
 
+   A tool whose variable is not passed is prepared, but Mercury's host does not offer it.
+   `serve` counts only the tools that are offered. For the others, it names the variables that
+   you did not name and prints the `serve` command with the `--pass-env` options to use. A
+   variable that you named but that is not set in your environment is called "not set": set
+   it, then start `serve` again. A name that `--pass-env` does not take (letters, digits and
+   `_` only; not `HOME`, `HERMES_HOME`, `TMPDIR`, `PYTHONDONTWRITEBYTECODE` or `PATH`) is listed,
+   but never put into a printed command. The `Next:` line of `prepare` follows the same rule.
+
    `serve` prints an address such as `http://127.0.0.1:43117/mcp` and the path of the token file
-   (`token` in the prepared folder). Add `--show-token` to print the token too. The address stays
-   the same each time. To use another port, add `--port <number>`.
+   (`token` in the prepared folder). Add `--show-token` to print the token too. The address and
+   the token stay the same each time you serve the same prepared folder. **A new `prepare` makes
+   a new port and a new token**, so then change the URL and the token in Mercury's settings too.
+   To use another port, add `--port <number>`.
 
 4. In Mercury, open **Capabilities** and find the **MCP server** card. (These labels come from
    Mercury's source code. The Mercury window itself was not tested; the tests used the same
    functions that the card calls.)
    - **URL**: the address that `serve` printed.
-   - **Bearer token (optional)**: the text in the token file.
+   - **Bearer token (optional)**: the text in the token file. Mercury's field says "optional",
+     but sdk-bridge refuses every request without the token.
    - Click **Save**, then **Discover tools**.
    - Make sure that **Offer MCP tools to Mercury** is on.
 
@@ -122,7 +171,8 @@ Mercury's settings.
 What the test kit proved for tools: plain tools, tools that return structured data or a
 `ToolError`, tools that take the call context (with limits), zero-argument `available` checks,
 and tools that name environment variables (with limits: you pass each one with `--pass-env`).
-An `available` check that asks for Hermes services is refused. The merged SDK itself refuses
+An `available` check that asks for Hermes services is refused, and so is a tool whose code
+reads Hermes services (for example `data_dir`; see "Limits"). The merged SDK itself refuses
 async tools, and stock Hermes also refuses to load such a plugin.
 
 For a plugin that uses the old `register(ctx)` style, `check` names each registrar that it
@@ -185,8 +235,44 @@ unlikely, but possible.
 
 - Tools only. Event hooks, slash commands, prompt sections, memory, setup functions and the
   other SDK features are not served. `check` says which ones need Mercury.
-- A tool gets no Hermes services and an empty chat ID. A tool that asks for services returns
-  an error. It never gets a fake answer. (Stock Hermes gives the tool its real services.)
+- A tool gets no Hermes services (`call.services`, with `data_dir` and the rest, and
+  `call.session`) and an empty chat ID. It never gets a fake answer. (Stock Hermes gives the
+  tool its real services.) This matters because the SDK guide tells authors to keep a tool's
+  files in `data_dir`:
+  - `check` reads the source of each tool that takes the call context, without running it. It
+    refuses the tool ("refused", and `prepare` leaves it out) when it finds one of these, where
+    `call` is the call context, whatever its name (the tool's first parameter, or the one after
+    `self` or `cls` when the tool is a method):
+    - `call.services` or `call.session` (an attribute read), also inside a nested function;
+    - `getattr(call, "services")` or `getattr(call, "session")`, with the name written out;
+    - the same in a function of the same plugin that the tool calls by its plain name, such as
+      `helper(call)` or `helper(context=call)`. `check` follows the parameter that gets `call`.
+      When it cannot tell which parameter that is (`*args`, `**kwargs`, unpacked arguments), it
+      looks at every parameter of that function, and at one element of it (`args[0].session`).
+
+    Other uses of the words are not refused: `db.session`, `requests.session()`, a global
+    named `services`, or `.session` on a helper parameter that does not get `call`. A tool is
+    refused also when it has its own fallback for missing services, because `check` does not
+    run it.
+  - `check` matches the name of the context, not its value. A shadowed name (`call = x`, then
+    `call.session`) may be refused although it is not the context.
+  - A helper that is defined inside the tool is not followed as a helper. `check` reads its body
+    as part of the tool, so it sees `call.session` there only under the name `call`. It does not
+    see `c.session` in a nested `def helper(c)` that gets `call`.
+  - Each refusal names the error that the call would give: "No profile services bound to this
+    invocation" for `call.services` (with `data_dir`), and "No session bound to this invocation"
+    for `call.session`.
+  - `check` does not see: a copy of the call context under another name (`c = call`), a built
+    attribute name (`getattr(call, "serv" + "ices")`), helpers reached as `module.helper(...)` or
+    as methods, helpers with a decorator (it does not follow them), the code of any decorator
+    (for a tool under another decorator, it reads only the tool's own function, through
+    `functools.wraps`), and code in other packages. If it cannot read a tool's source at all, the
+    verdict says so. Such a tool is served, and each call that reaches the use returns the error
+    above. It never gets a fake answer.
+  - What to use instead: under sdk-bridge, `HOME` is the plugin's own data folder (`data/` in
+    the prepared folder), so a tool can keep its files under `Path.home()`. In stock Hermes,
+    `HOME` is your home folder, which is not the same place as `data_dir`. A folder that you
+    name in a variable and pass with `--pass-env` also works.
 - One tool call at a time. A slow tool makes the next call wait.
 - Linux only.
 
@@ -215,10 +301,17 @@ Hermes and with the SDK's TestHost, and every deliberate break), and one chat tu
 with a scripted stand-in model. The test logs of those runs are not in this repository: they
 hold paths of the test computer. Run the kit yourself to see them (`kit/README.md`).
 
+Also run with network access, with no plugin code and no credential: the `pip download` command
+above, with the same options and pip 26.2.2 (twice; each file matched its pinned SHA-256, and
+the kit case `tool-plain` then passed with those wheels as `--wheels`), and the network install
+that sdk-bridge does without `--wheels` (Mercury's `mercury-python-host install` with
+`--require-hashes` and the pinned file, into an empty folder, once with each of the two Python
+host builds).
+
 Not proven: a chat with a real model, a packaged Mercury install, the Mercury desktop window
-itself, macOS and Windows, Rust versions other than 1.100.1, the network install of `pydantic`
-(the pinned hashes were checked against local wheel files only), and any real published SDK
-plugin (none was found).
+itself, macOS and Windows, Rust versions other than 1.100.1, `pydantic` for a Python other than
+CPython 3.13 on Linux x86_64 (the download without `-r` above was not tried), and any real
+published SDK plugin (none was found).
 
 ## Files
 

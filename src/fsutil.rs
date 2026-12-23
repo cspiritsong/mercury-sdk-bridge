@@ -113,6 +113,29 @@ pub fn absolute(path: &Path) -> Result<PathBuf, String> {
     fs::canonicalize(path).map_err(|e| format!("{} cannot be used: {e}", path.display()))
 }
 
+/// A program, as an absolute path. A bare name (no '/') is looked up on PATH first, as a shell
+/// does; when PATH has no such program, the name is read as a path in the current folder.
+pub fn program(name: &Path) -> Result<PathBuf, String> {
+    let bare = !name.as_os_str().as_encoded_bytes().contains(&b'/');
+    if bare && !name.as_os_str().is_empty() {
+        let paths = std::env::var_os("PATH").unwrap_or_default();
+        for dir in std::env::split_paths(&paths) {
+            let candidate = dir.join(name);
+            let runnable = fs::metadata(&candidate).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+            if runnable {
+                return absolute(&candidate);
+            }
+        }
+        if !name.exists() {
+            return Err(format!(
+                "{} is not on PATH and not in this folder. Give the full path of mercury-python-host, for example --host /opt/mercury/bin/mercury-python-host.",
+                name.display()
+            ));
+        }
+    }
+    absolute(name)
+}
+
 /// Remove the group and other write bits from every folder and file under `root` (and `root`).
 pub fn drop_shared_write(root: &Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(root).map_err(|e| format!("Could not read {}: {e}", root.display()))?;
@@ -203,6 +226,20 @@ pub fn absolute_new(path: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_name_is_found_on_path_and_a_path_stays_a_path() {
+        let sh = program(Path::new("sh")).unwrap();
+        assert!(sh.is_absolute() && sh.is_file(), "{}", sh.display());
+        let missing = program(Path::new("sdk-bridge-no-such-program")).unwrap_err();
+        assert!(missing.contains("not on PATH") && missing.contains("full path"), "{missing}");
+        let root = scratch_dir("test-program").unwrap();
+        let file = root.join("host");
+        fs::write(&file, "x").unwrap();
+        assert_eq!(program(&file).unwrap(), absolute(&file).unwrap());
+        assert!(program(&root.join("absent")).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn copy_skips_caches_and_refuses_links() {

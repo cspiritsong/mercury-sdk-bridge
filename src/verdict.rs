@@ -37,6 +37,10 @@ pub struct Item {
     pub context: bool,
     pub is_async: bool,
     pub requires_env: Vec<String>,
+    /// Host services that the tool's source reads on its call context (`services`, `session`).
+    pub services: Vec<String>,
+    /// check could not read the source of a tool that takes the call context.
+    pub code_unread: bool,
 }
 
 #[derive(Debug)]
@@ -146,6 +150,10 @@ fn contract_class(kind: &str) -> Option<&'static str> {
     pairs.iter().find(|(base, _)| names.contains(base)).map(|(_, class)| *class)
 }
 
+/// What check looks for in the source of a tool that takes the call context, and what it misses.
+const CONTEXT_READ: &str = "check looked in its source for services or session read on its call context (also with getattr and a fixed name, and in plugin functions that it calls by plain name with the context) and found none. It does not see a copy of the context under another name, a built name, module.function or method helpers, decorated helpers, or decorator code; such a use returns an error.";
+const CONTEXT_UNREAD: &str = "check could not read its source, so it cannot tell whether the tool uses services or session; such a use returns an error.";
+
 fn judge_tool(item: &Item, proof: &Proof) -> (Verdict, String) {
     if item.availability == "services" {
         return (
@@ -153,9 +161,30 @@ fn judge_tool(item: &Item, proof: &Proof) -> (Verdict, String) {
             "Its 'available' check asks for Hermes services. sdk-bridge has none to give, so it cannot tell when the tool is ready.".to_owned(),
         );
     }
+    if !item.services.is_empty() {
+        let (uses, errors): (Vec<&str>, Vec<&str>) = item
+            .services
+            .iter()
+            .map(|name| match name.as_str() {
+                "session" => ("call.session (the chat session)", "\"No session bound to this invocation\""),
+                _ => ("call.services (data_dir and the other Hermes services)", "\"No profile services bound to this invocation\""),
+            })
+            .unzip();
+        return (
+            Verdict::Refused,
+            format!(
+                "Its source reads {} on its call context. sdk-bridge gives no Hermes services and no session, so each call that reaches that code fails with {}. check found this in the tool's source, or in a plugin function that the tool passes its call context to, without running it.",
+                uses.join(" and "),
+                errors.join(" or ")
+            ),
+        );
+    }
     let mut limits = Vec::new();
     if item.context {
-        limits.push("It gets an empty chat ID and no Hermes services. A call that uses services returns an error.".to_owned());
+        limits.push(format!(
+            "It gets an empty chat ID, no Hermes services (no data_dir) and no session. {}",
+            if item.code_unread { CONTEXT_UNREAD } else { CONTEXT_READ }
+        ));
     }
     if !item.requires_env.is_empty() {
         limits.push(format!(
@@ -373,6 +402,34 @@ mod tests {
         assert!(judged.serves());
         let asynchronous = Item { is_async: true, ..tool("a") };
         assert_eq!(one(asynchronous).verdict, Verdict::NotProven, "the SDK refuses async tools; none was proven");
+    }
+
+    #[test]
+    fn a_tool_whose_code_reads_host_services_is_refused_and_says_why() {
+        let reads = Item { context: true, services: vec!["services".into()], ..tool("save_note") };
+        let judged = one(reads);
+        assert_eq!(judged.verdict, Verdict::Refused);
+        assert!(!judged.serves(), "prepare must not serve it");
+        assert!(judged.reason.contains("call.services") && judged.reason.contains("data_dir"), "{}", judged.reason);
+        assert!(judged.reason.contains("without running it"), "{}", judged.reason);
+        let context_only = one(Item { context: true, ..tool("label") });
+        assert_eq!(context_only.verdict, Verdict::WorksWithLimits);
+        assert!(context_only.reason.contains("no data_dir") && context_only.reason.contains("found none"), "{}", context_only.reason);
+        assert!(context_only.reason.contains("decorated helpers"), "the verdict says what check misses: {}", context_only.reason);
+        let unread = one(Item { context: true, code_unread: true, ..tool("label") });
+        assert_eq!(unread.verdict, Verdict::WorksWithLimits);
+        assert!(unread.reason.contains("could not read its source"), "{}", unread.reason);
+    }
+
+    #[test]
+    fn each_host_service_names_its_own_error() {
+        let session = one(Item { context: true, services: vec!["session".into()], ..tool("ask") });
+        assert_eq!(session.verdict, Verdict::Refused);
+        assert!(session.reason.contains("No session bound to this invocation"), "{}", session.reason);
+        assert!(!session.reason.contains("No profile services bound"), "{}", session.reason);
+        let services = one(Item { context: true, services: vec!["services".into()], ..tool("save") });
+        assert!(services.reason.contains("No profile services bound to this invocation"), "{}", services.reason);
+        assert!(!services.reason.contains("No session bound"), "{}", services.reason);
     }
 
     #[test]

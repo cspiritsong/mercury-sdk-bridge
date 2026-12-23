@@ -129,7 +129,7 @@ fn handle(stream: &mut TcpStream, shared: &Shared<'_>) {
     let name = rpc::log_name(&message);
     let mut backend = Locked(&shared.backend);
     match rpc::answer(&message, &mut backend, shared.allowed) {
-        Reply::Message(answer) => reply(stream, 200, &answer.to_string(), name),
+        Reply::Message(answer) => reply(stream, 200, &answer.to_string(), &format!("{name}{}", rpc::outcome(&answer))),
         Reply::Accepted => reply(stream, 202, "", name),
     }
     // A health check after each request, only when the plugin is free: it never waits behind a
@@ -226,6 +226,59 @@ fn words(names: &[&str]) -> String {
     if names.is_empty() { "(none)".to_owned() } else { verdict::clean(&names.join(", ")) }
 }
 
+/// A path as one shell word: as it is when it holds only plain characters, else in single quotes.
+fn shell_word(text: &str) -> String {
+    if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "/._~+-=:,@".contains(c)) {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
+/// The `serve` command for a prepared folder, with one `--pass-env` for each name. A name that
+/// `--pass-env` would refuse (`host::check_name`) is left out, so a plugin's text never becomes
+/// part of a command that the user copies.
+pub fn serve_command(out: &Path, names: &[&str]) -> String {
+    let mut command = format!("sdk-bridge serve {}", shell_word(&out.to_string_lossy()));
+    for name in names.iter().filter(|name| host::check_name(name).is_ok()) {
+        command.push_str(" --pass-env ");
+        command.push_str(name);
+    }
+    verdict::clean(&command)
+}
+
+/// What serve says about the tools: only the tools that Mercury's host offers now are counted.
+/// For a prepared tool that is not offered, it names each variable that the tools ask for and that
+/// is not named with --pass-env (with the command that passes it), or that is named but not set.
+fn offer_lines(prepared: &[String], listed: &[&str], asked: &[&str], named: &[&str], set: &[&str], out: &Path) -> Vec<String> {
+    let offered: Vec<&str> = prepared.iter().map(String::as_str).filter(|t| listed.contains(t)).collect();
+    let hidden: Vec<&str> = prepared.iter().map(String::as_str).filter(|t| !listed.contains(t)).collect();
+    let mut lines = vec![format!("sdk-bridge offers {} tool(s) to Mercury now: {}", offered.len(), words(&offered))];
+    if hidden.is_empty() {
+        return lines;
+    }
+    lines.push(format!(
+        "Prepared but not offered now: {}. A tool is not offered when its 'available' check says no, or when a variable that it asks for is not passed.",
+        words(&hidden)
+    ));
+    let unset: Vec<&str> = asked.iter().copied().filter(|name| named.contains(name) && !set.contains(name)).collect();
+    if !unset.is_empty() {
+        lines.push(format!("Named with --pass-env, but not set in this environment: {}. Set each one, then start serve again.", words(&unset)));
+    }
+    let (valid, invalid): (Vec<&str>, Vec<&str>) =
+        asked.iter().copied().filter(|name| !named.contains(name)).partition(|name| host::check_name(name).is_ok());
+    if !valid.is_empty() {
+        let mut names: Vec<&str> = named.to_vec();
+        names.extend(valid.iter().copied());
+        lines.push(format!("Asked for and not named with --pass-env: {}. To pass them, stop serve and start it again with:", words(&valid)));
+        lines.push(format!("  {}", serve_command(out, &names)));
+    }
+    if !invalid.is_empty() {
+        lines.push(format!("Asked for, but --pass-env cannot pass these names: {}.", words(&invalid)));
+    }
+    lines
+}
+
 /// Say which environment variables the plugin asks for and which pass, before it starts.
 fn show_environment(manifest: &Manifest, options: &Options<'_>) {
     let asked: Vec<&str> = manifest.requires_env.iter().map(String::as_str).collect();
@@ -234,11 +287,11 @@ fn show_environment(manifest: &Manifest, options: &Options<'_>) {
     let (set, unset): (Vec<&str>, Vec<&str>) = named.iter().copied().partition(|name| std::env::var_os(name).is_some());
     println!("Passed, because you named them with --pass-env: {}", words(&set));
     if !unset.is_empty() {
-        println!("Named but not set here, so not passed: {}", words(&unset));
+        println!("Named with --pass-env, but not set in this environment: {}. Set each one, then start serve again.", words(&unset));
     }
     let left: Vec<&str> = asked.iter().copied().filter(|name| !named.contains(name)).collect();
     if !left.is_empty() {
-        println!("Not passed (name them with --pass-env to pass them): {}", words(&left));
+        println!("Not passed, because you did not name them with --pass-env: {}", words(&left));
     }
 }
 
@@ -263,7 +316,9 @@ pub fn serve(out: &Path, options: &Options<'_>, state: &Path) -> Result<(), Stri
     // The plugin is loaded now. A file that changed while it loaded is caught here.
     files_match(&out, &manifest)?;
     let names: Vec<&str> = listed.get("tools").and_then(Value::as_array).map(|t| t.iter().filter_map(|x| x.get("name")?.as_str()).collect()).unwrap_or_default();
-    let hidden: Vec<&str> = manifest.tools.iter().map(String::as_str).filter(|t| !names.contains(t)).collect();
+    let set_here: Vec<&str> = options.pass_env.iter().map(String::as_str).filter(|name| env.iter().any(|(k, _)| k == name)).collect();
+    let named: Vec<&str> = options.pass_env.iter().map(String::as_str).collect();
+    let asked: Vec<&str> = manifest.requires_env.iter().map(String::as_str).collect();
 
     let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
         format!(
@@ -272,9 +327,8 @@ pub fn serve(out: &Path, options: &Options<'_>, state: &Path) -> Result<(), Stri
     })?;
     let address = format!("http://127.0.0.1:{port}/mcp");
     let passed: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
-    println!("sdk-bridge is serving {} tool(s): {}", manifest.tools.len(), verdict::clean(&manifest.tools.join(", ")));
-    if !hidden.is_empty() {
-        println!("Not offered right now (their 'available' check or environment says no): {}", verdict::clean(&hidden.join(", ")));
+    for line in offer_lines(&manifest.tools, &names, &asked, &named, &set_here, &out) {
+        println!("{line}");
     }
     if !manifest.left_out.is_empty() {
         println!("Left out at prepare (not served): {}", verdict::clean(&manifest.left_out.join("; ")));
@@ -282,7 +336,8 @@ pub fn serve(out: &Path, options: &Options<'_>, state: &Path) -> Result<(), Stri
     println!();
     println!("Type this into Mercury's settings (Capabilities, MCP server card):");
     println!("  URL:          {address}");
-    println!("  Bearer token: the text in {} (only you can read it)", out.join("token").display());
+    println!("  Bearer token: the text in {} (only you can read it).", out.join("token").display());
+    println!("                Mercury's field says \"optional\", but sdk-bridge refuses every request without it.");
     if options.show_token {
         println!("  Token:        {expected}");
     }
@@ -353,5 +408,45 @@ mod tests {
         assert_eq!(refuse(&request(&good(), "POST", "/other"), 9000, TOKEN).map(|r| r.0), Some(404));
         assert_eq!(refuse(&request(&good(), "GET", "/mcp"), 9000, TOKEN).map(|r| r.0), Some(405));
         assert_eq!(refuse(&request(&good(), "POST", "/mcp"), 9001, TOKEN).map(|r| r.0), Some(403));
+    }
+
+    #[test]
+    fn only_offered_tools_are_counted_and_the_pass_env_command_is_shown() {
+        let prepared = vec!["read_demo".to_owned(), "read_other".to_owned()];
+        let out = Path::new("/srv/my plugin");
+        let lines = offer_lines(&prepared, &["read_other"], &["KIT_DEMO_VALUE"], &[], &[], out);
+        assert_eq!(lines[0], "sdk-bridge offers 1 tool(s) to Mercury now: read_other");
+        assert!(lines[1].starts_with("Prepared but not offered now: read_demo."), "{lines:?}");
+        assert!(lines[2].contains("KIT_DEMO_VALUE") && lines[2].contains("not named"), "{lines:?}");
+        assert_eq!(lines[3], "  sdk-bridge serve '/srv/my plugin' --pass-env KIT_DEMO_VALUE");
+        let passed = offer_lines(&prepared, &["read_other"], &["A", "B"], &["A"], &["A"], Path::new("/p"));
+        assert_eq!(passed[3], "  sdk-bridge serve /p --pass-env A --pass-env B", "names already passed stay in the command");
+        let all = offer_lines(&prepared, &["read_demo", "read_other"], &["KIT_DEMO_VALUE"], &["KIT_DEMO_VALUE"], &["KIT_DEMO_VALUE"], Path::new("/p"));
+        assert_eq!(all, ["sdk-bridge offers 2 tool(s) to Mercury now: read_demo, read_other"]);
+        assert_eq!(serve_command(Path::new("/p/it's"), &[]), r"sdk-bridge serve '/p/it'\''s'");
+    }
+
+    #[test]
+    fn a_named_variable_that_is_not_set_is_called_not_set() {
+        let prepared = vec!["read_demo".to_owned()];
+        let lines = offer_lines(&prepared, &[], &["KIT_DEMO_VALUE"], &["KIT_DEMO_VALUE"], &[], Path::new("/p"));
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[2].starts_with("Named with --pass-env, but not set in this environment: KIT_DEMO_VALUE."), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("To pass them") || l.contains("not named")), "{lines:?}");
+    }
+
+    #[test]
+    fn a_name_that_pass_env_refuses_is_named_but_never_put_in_a_command() {
+        let prepared = vec!["t".to_owned()];
+        let lines = offer_lines(&prepared, &[], &["GOOD", "BAD;rm"], &[], &[], Path::new("/p"));
+        assert_eq!(lines[3], "  sdk-bridge serve /p --pass-env GOOD");
+        assert!(lines[4].starts_with("Asked for, but --pass-env cannot pass these names: BAD;rm"), "{lines:?}");
+        assert!(!lines[2].contains("BAD"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_pass_env_command_holds_only_names_that_pass_the_name_check() {
+        let names = ["OK_NAME", "BAD;rm -rf ~", "$(x)", "HOME", "1X"];
+        assert_eq!(serve_command(Path::new("/p"), &names), "sdk-bridge serve /p --pass-env OK_NAME");
     }
 }

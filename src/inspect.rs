@@ -138,17 +138,19 @@ fn items(report: &Value) -> Vec<Item> {
     list.iter()
         .map(|v| {
             let text = |field: &str| v.get(field).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let names = |field: &str| -> Vec<String> {
+                v.get(field).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default()
+            };
             Item {
                 kind: text("kind"),
                 name: text("name"),
                 availability: text("availability"),
                 context: v.get("context").and_then(Value::as_bool).unwrap_or(false),
                 is_async: v.get("is_async").and_then(Value::as_bool).unwrap_or(false),
-                requires_env: v
-                    .get("requires_env")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-                    .unwrap_or_default(),
+                requires_env: names("requires_env"),
+                services: names("services"),
+                // A missing flag counts as "not read", so check never claims more than it knows.
+                code_unread: !v.get("code_read").and_then(Value::as_bool).unwrap_or(false),
             }
         })
         .collect()
@@ -290,14 +292,18 @@ mod tests {
     #[test]
     fn report_items_are_read_with_safe_defaults() {
         let raw = json!({"items": [
-            {"kind": "tool", "name": "echo", "availability": "zero", "context": true, "is_async": false, "requires_env": ["K"]},
+            {"kind": "tool", "name": "echo", "availability": "zero", "context": true, "is_async": false, "requires_env": ["K"], "services": ["services"], "code_read": true},
             {"kind": "hook"}
         ]});
         let found = items(&raw);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].requires_env, ["K"]);
+        assert_eq!(found[0].services, ["services"]);
+        assert!(!found[0].code_unread);
         assert!(found[0].context);
         assert_eq!(found[1].name, "");
+        assert!(found[1].services.is_empty());
+        assert!(found[1].code_unread, "a missing code_read flag means the source was not read");
         assert!(items(&json!({})).is_empty());
     }
 
